@@ -82,10 +82,10 @@ defmodule MyApp.Auth do
   def event({:user_id, id}), do: [actor: id]
 
   @impl true
-  def authorize(:internal, _organization_id, _permission), do: :ok
+  def authorize(:internal, _action, _target, _opts), do: :ok
 
-  def authorize({:user_id, id}, organization_id, permission),
-    do: MyApp.Members.authorize(id, organization_id, permission)
+  def authorize({:user_id, id}, action, target, opts),
+    do: MyApp.Members.authorize(id, target.organization_id, opts[action])
 end
 ```
 
@@ -95,14 +95,12 @@ A resource:
 defmodule MyApp.Files do
   use ExBuro.Resource,
     repo: MyApp.Repo,
-    auth: MyApp.Auth,
+    auth: {MyApp.Auth, read: :file_read, create: :file_write, update: :file_write, delete: :file_write},
     adapter: MyApp.Events.Adapter,
     schema: MyApp.Files.File,
     name: "File",
     topic_keys: [:id, :organization_id],
-    params: [organization_id: :required, id: :optional],
-    scope: :organization_id,
-    permissions: [read: :file_read, write: :file_write]
+    params: [organization_id: :required, id: :optional]
 end
 
 auth = [auth: {:user_id, user.id}]

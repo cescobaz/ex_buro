@@ -37,14 +37,15 @@ defmodule ExBuro.Test.Auth do
   def event({:user, id, _org_id, _permissions}), do: [actor: id]
 
   @impl true
-  def authorize(:system, _org_id, _permission), do: :ok
+  def authorize(:system, _action, _target, _opts), do: :ok
 
-  def authorize({:user, _id, org_id, permissions}, org_id, permission) do
-    if permission in permissions, do: :ok, else: {:error, Error.new(:forbidden)}
+  def authorize({:user, _id, org_id, permissions}, action, target, opts) do
+    cond do
+      ExBuro.Resource.param(target, :org_id) != org_id -> {:error, Error.new(:not_found)}
+      opts[action] in permissions -> :ok
+      true -> {:error, Error.new(:forbidden)}
+    end
   end
-
-  def authorize({:user, _id, _org_id, _permissions}, _other_org_id, _permission),
-    do: {:error, Error.new(:not_found)}
 end
 
 defmodule ExBuro.Test.File do
@@ -66,14 +67,14 @@ end
 defmodule ExBuro.Test.Files do
   use ExBuro.Resource,
     repo: ExBuro.Test.Repo,
-    auth: ExBuro.Test.Auth,
+    auth:
+      {ExBuro.Test.Auth,
+       read: :file_read, create: :file_write, update: :file_write, delete: :file_write},
     adapter: ExBuro.Test.Adapter,
     schema: ExBuro.Test.File,
     name: "File",
     topic_keys: [:id, :org_id],
     params: [org_id: :required, id: :optional, search: {:optional, :string}],
     order_by: [asc: :id],
-    filters: [search: {:search, [:name]}],
-    scope: :org_id,
-    permissions: [read: :file_read, write: :file_write]
+    filters: [search: {:search, [:name]}]
 end

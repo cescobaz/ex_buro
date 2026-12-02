@@ -6,15 +6,13 @@ defmodule ExBuro.Resource do
       defmodule MyApp.Rules do
         use ExBuro.Resource,
           repo: MyApp.Repo,
-          auth: MyApp.Auth,
+          auth: {MyApp.Auth, permissions: [read: :rule_read, write: :rule_write]},
           adapter: MyApp.Events.Adapter,
           schema: MyApp.Rules.Rule,
           name: "Rule",
           topic_keys: [:id, :bot_id],
           params: [bot_id: :required],
-          scope: :bot_id,
-          order_by: [asc: :inserted_at, asc: :id],
-          permissions: [read: :rule_read, write: :rule_write]
+          order_by: [asc: :inserted_at, asc: :id]
       end
 
   It defines `MyApp.Rules.Crud` (`Durc.Ecto`), `MyApp.Rules.Crud.Query` (the
@@ -28,7 +26,8 @@ defmodule ExBuro.Resource do
 
     * `:repo` - the Ecto repo. Required.
     * `:auth` - the module that handles the `auth:` option of the functions,
-      an `ExBuro.Resource.Auth`. Required.
+      an `ExBuro.Resource.Auth`, or `{module, opts}`: `opts` is given as it
+      is to its `authorize/4`. Required.
     * `:adapter` - the `Durc.Events.Adapter` of the events module. Required.
     * `:schema` - the Ecto schema, with a `changeset/2`. Required.
     * `:name` - the name of the resource in the topics. Required.
@@ -41,17 +40,12 @@ defmodule ExBuro.Resource do
     * `:order_by` - as in `Durc.Ecto`.
     * `:filters` - as in `Durc.Ecto`; a function name is a function of the
       context.
-    * `:scope` - the param, and the field of the entity, that holds the id
-      of the scope given to the auth module. Required.
-    * `:permissions` - the permission the auth module checks for
-      `:read`, `:create`, `:update` and `:delete`; `:write` stands for the
-      last three. Without one, the auth module gets `nil`.
 
   ## The `auth:` option
 
   Every context function takes it, and raises without it. The auth module
-  tells what it may be, checks it on the scope of the params (a read, a
-  create) or of the entity (an update, a delete), and gives the options of
+  tells what it may be, checks it on the params (a read), the attrs (a create) or the
+  entity (an update, a delete), and gives the options of
   the event of a write.
 
   The other options go to the CRUD module.
@@ -70,11 +64,8 @@ defmodule ExBuro.Resource do
     :topic_keys,
     :params,
     :order_by,
-    :filters,
-    :scope,
-    :permissions
+    :filters
   ]
-  @actions [:read, :create, :update, :delete]
 
   defmacro __using__(opts) do
     quote do
@@ -126,6 +117,12 @@ defmodule ExBuro.Resource do
     schema = Keyword.fetch!(opts, :schema)
     Code.ensure_compiled!(schema)
 
+    {auth, auth_opts} =
+      case Keyword.fetch!(opts, :auth) do
+        {auth, auth_opts} -> {auth, auth_opts}
+        auth -> {auth, []}
+      end
+
     params =
       for {name, spec} <- Keyword.fetch!(opts, :params) do
         case spec do
@@ -143,7 +140,8 @@ defmodule ExBuro.Resource do
       module: module,
       repo: Keyword.fetch!(opts, :repo),
       adapter: Keyword.fetch!(opts, :adapter),
-      auth: Keyword.fetch!(opts, :auth),
+      auth: auth,
+      auth_opts: auth_opts,
       schema: schema,
       crud: Module.concat(module, Crud),
       query: Module.concat(module, Crud.Query),
@@ -152,21 +150,11 @@ defmodule ExBuro.Resource do
       topic_keys: Keyword.get(opts, :topic_keys, [:id]),
       order_by: Keyword.get(opts, :order_by),
       filters: filters,
-      scope: Keyword.fetch!(opts, :scope),
       types: Map.new(params, fn {name, _kind, type} -> {name, type} end),
       required: for({name, :required, _type} <- params, do: name),
       either: for({name, :either, _type} <- params, do: name),
-      permissions: permissions(Keyword.get(opts, :permissions, [])),
       where: [file: Path.relative_to_cwd(env.file), line: env.line]
     }
-  end
-
-  # The permission of each action; :write stands for create, update and delete.
-  defp permissions(given) do
-    for action <- @actions,
-        permission = given[action] || (action != :read && given[:write]),
-        into: %{},
-        do: {action, permission}
   end
 
   defp param_type(:binary_id), do: Ecto.UUID
@@ -326,13 +314,13 @@ defmodule ExBuro.Resource do
   def change(config, entity, attrs), do: config.schema.changeset(entity, attrs)
 
   @doc """
-  The default `authorize/3` of a context: the `authorize/3` of the auth
-  module, with the permission of `action` on the scope of `target` (the
-  params of a read, the attrs of a create, the entity of an update or a
-  delete).
+  The default `authorize/3` of a context: the `authorize/4` of the auth
+  module, with `action` (`:read`, `:create`, `:update` or `:delete`),
+  `target` (the params of a read, the attrs of a create, the entity of an
+  update or a delete) and the options of the auth module.
   """
   def authorize(config, action, target, auth) do
-    config.auth.authorize(auth, param(target, config.scope), config.permissions[action])
+    config.auth.authorize(auth, action, target, config.auth_opts)
   end
 
   @doc """
