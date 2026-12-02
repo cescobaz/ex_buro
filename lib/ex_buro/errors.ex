@@ -14,16 +14,16 @@ defmodule ExBuro.Errors do
 
           Errors.new(:not_found, %{message: "Bot %{id} not found", details: %{id: id}})
 
-    * `translate/1` - `ExBuro.Errors.Error.translate/3` with the backend and
-      the domain of the module.
+    * `translate/1` - `ExBuro.Errors.Error.translate/1`, with `ExBuro.Gettext`
+      in the current locale of the backend of the module.
     * `log/2` - `log/2` of this module.
 
   ## Options
 
-    * `:gettext` - the Gettext backend of the messages. A `:message` written
-      as a string literal in `new/2`, and every message of `messages/0`, is
-      added to the domain when `mix gettext.extract` runs. Without it, the
-      messages stay in English.
+    * `:gettext` - the Gettext backend of the messages of the errors built
+      with `new/2`. A `:message` written as a string literal is added to the
+      domain when `mix gettext.extract` runs. Without it, the messages stay
+      in English.
     * `:domain` - the Gettext domain. Defaults to `"errors"`.
   """
 
@@ -31,35 +31,11 @@ defmodule ExBuro.Errors do
 
   alias ExBuro.Errors.Error
 
-  @messages ["Something went wrong", "Not found", "Invalid data"]
-
-  @doc """
-  Returns the messages of the errors built by this library that a user can
-  read.
-  """
-  def messages, do: @messages
-
   defmacro __using__(opts) do
     backend = opts[:gettext]
     domain = Keyword.get(opts, :domain, "errors")
 
     quote do
-      unquote(
-        if backend do
-          for message <- @messages do
-            quote do
-              require Gettext.Macros
-
-              Gettext.Macros.dgettext_noop_with_backend(
-                unquote(backend),
-                unquote(domain),
-                unquote(message)
-              )
-            end
-          end
-        end
-      )
-
       @doc """
       Builds an `ExBuro.Errors.Error` with `reason` and the location of the
       call. `opts` is the map of `ExBuro.Errors.Error.new/2`.
@@ -71,8 +47,7 @@ defmodule ExBuro.Errors do
       @doc """
       Returns the sentence a user reads for `error`.
       """
-      def translate(error),
-        do: ExBuro.Errors.Error.translate(error, unquote(backend), unquote(domain))
+      def translate(error), do: ExBuro.Errors.translate(error, unquote(backend))
 
       @doc """
       Logs every field of `error` at `level` and returns the error.
@@ -88,11 +63,10 @@ defmodule ExBuro.Errors do
     quote do
       ExBuro.Errors.Error.new(
         unquote(reason),
-        Map.put(
-          unquote(extract_message(opts, backend, domain)),
-          :location,
-          unquote(Macro.escape(location))
-        )
+        Map.merge(unquote(extract_message(opts, backend, domain)), %{
+          location: unquote(Macro.escape(location)),
+          gettext: unquote(backend && {backend, domain})
+        })
       )
     end
   end
@@ -119,6 +93,19 @@ defmodule ExBuro.Errors do
   end
 
   defp extract_message(opts, _backend, _domain), do: opts
+
+  @doc """
+  Returns `ExBuro.Errors.Error.translate/1` of `error`, with
+  `ExBuro.Gettext` in the current locale of `backend`. With `nil` as
+  `backend`, the locale of `ExBuro.Gettext` is left as it is.
+  """
+  def translate(%Error{} = error, nil), do: Error.translate(error)
+
+  def translate(%Error{} = error, backend) do
+    Gettext.with_locale(ExBuro.Gettext, Gettext.get_locale(backend), fn ->
+      Error.translate(error)
+    end)
+  end
 
   @doc """
   Logs every field of `error` at `level` and returns the error.

@@ -5,7 +5,11 @@ defmodule ExBuro.Crud do
   `require ExBuro.Crud` before calling `map_result/1`: it is a macro.
   """
 
+  use Gettext, backend: ExBuro.Gettext
+
   alias ExBuro.Errors.Error
+
+  @gettext {ExBuro.Gettext, "errors"}
 
   @doc """
   Maps the result of a durc CRUD call to the result of a context.
@@ -37,13 +41,19 @@ defmodule ExBuro.Crud do
   def do_map_result({:error, %Error{}} = error, _location), do: error
 
   def do_map_result({:error, :not_found}, location) do
-    {:error, Error.new(:not_found, %{message: "Not found", location: location})}
+    {:error,
+     Error.new(:not_found, %{
+       message: dgettext_noop("errors", "Not found"),
+       gettext: @gettext,
+       location: location
+     })}
   end
 
   def do_map_result({:error, %Ecto.Changeset{} = changeset}, location) do
     {:error,
      Error.new(:unprocessable_entity, %{
-       message: "Invalid data",
+       message: dgettext_noop("errors", "Invalid data"),
+       gettext: @gettext,
        details: %{errors: ExBuro.Ecto.changeset_errors(changeset), changeset: changeset},
        location: location
      })}

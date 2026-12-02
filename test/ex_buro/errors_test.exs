@@ -62,6 +62,18 @@ defmodule ExBuro.ErrorsTest do
       assert PlainErrors.translate(error) == "Something went wrong"
       assert Errors.translate(Errors.new(:forbidden)) == "Something went wrong"
     end
+
+    test "translates the messages of the library in the locale of the backend" do
+      {:error, not_found} = ExBuro.Crud.do_map_result({:error, :not_found}, nil)
+
+      assert Errors.translate(not_found) == "Not found"
+
+      Gettext.with_locale(ExBuro.Test.Gettext, "it", fn ->
+        assert Errors.translate(not_found) == "Non trovato"
+        assert Errors.translate(Errors.new(:forbidden)) == "Qualcosa è andato storto"
+        assert PlainErrors.translate(not_found) == "Not found"
+      end)
+    end
   end
 
   test "an error can be raised" do

@@ -21,7 +21,7 @@ def deps do
 end
 ```
 
-`gettext`, `phoenix_pubsub` and `req` are optional: add the ones of the
+`phoenix_pubsub` and `req` are optional: add the ones of the
 modules you use.
 
 ## Usage
