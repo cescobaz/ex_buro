@@ -63,7 +63,7 @@ defmodule ExBuro.ErrorsTest do
       assert Errors.translate(Errors.new(:forbidden)) == "Something went wrong"
     end
 
-    test "translates the messages of the library in the locale of the backend" do
+    test "translates the messages of the library with the backend" do
       {:error, not_found} = ExBuro.Crud.do_map_result({:error, :not_found}, nil)
 
       assert Errors.translate(not_found) == "Not found"

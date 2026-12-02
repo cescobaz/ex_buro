@@ -8,27 +8,19 @@ defmodule ExBuro.Errors.Error do
     * `location` - where the error was built: `{module, function, arity, [file: _, line: _]}`
     * `stacktrace` - the call stack, when asked for
     * `internal` - `true` when the user must only see a generic error
-    * `gettext` - `{backend, domain}`, where the message is translated, or
-      `nil` for a message that stays in English
   """
 
-  use Gettext, backend: ExBuro.Gettext
+  @compile {:no_warn_undefined, Gettext}
 
-  defexception [
-    :reason,
-    :location,
-    :message,
-    :stacktrace,
-    :gettext,
-    details: %{},
-    internal: false
-  ]
+  @generic "Something went wrong"
+
+  defexception [:reason, :location, :message, :stacktrace, details: %{}, internal: false]
 
   @doc """
   Builds an error with `reason`.
 
-  `opts` is a map with `:message`, `:details`, `:location`, `:internal`,
-  `:gettext` and `:stacktrace` (`true` stores the current call stack).
+  `opts` is a map with `:message`, `:details`, `:location`, `:internal` and
+  `:stacktrace` (`true` stores the current call stack).
   """
   def new(reason, %{} = opts \\ %{}) when is_atom(reason) do
     %__MODULE__{
@@ -37,26 +29,31 @@ defmodule ExBuro.Errors.Error do
       message: Map.get(opts, :message),
       details: Map.get(opts, :details, %{}),
       internal: Map.get(opts, :internal, false),
-      gettext: Map.get(opts, :gettext),
       stacktrace: if(Map.get(opts, :stacktrace), do: current_stacktrace())
     }
   end
 
   @doc """
-  Returns the sentence a user reads: the message, translated by the Gettext
-  backend of the error in its current locale, with its placeholders filled
-  from the details. An internal error, or one with no message, gives a
-  generic sentence, translated by `ExBuro.Gettext`.
+  Returns the sentence a user reads: the message with its placeholders
+  filled from the details. An internal error, or one with no message, gives
+  a generic sentence.
+
+  With `backend`, a Gettext backend, the sentence is the translation of
+  the message in `domain`, in the current locale. Without it, it is in
+  English.
   """
-  def translate(%__MODULE__{internal: false, message: message} = error)
+  def translate(error, backend \\ nil, domain \\ "errors")
+
+  def translate(%__MODULE__{internal: false, message: message} = error, backend, domain)
       when is_binary(message) do
-    case error.gettext do
-      {backend, domain} -> Gettext.dgettext(backend, domain, message, error.details)
-      nil -> format_message(error)
-    end
+    if backend,
+      do: Gettext.dgettext(backend, domain, message, error.details),
+      else: format_message(error)
   end
 
-  def translate(%__MODULE__{}), do: dgettext("errors", "Something went wrong")
+  def translate(%__MODULE__{}, backend, domain) do
+    if backend, do: Gettext.dgettext(backend, domain, @generic), else: @generic
+  end
 
   @doc """
   Returns the message in English with its placeholders filled, or `nil` when

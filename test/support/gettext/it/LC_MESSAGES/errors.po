@@ -1,0 +1,9 @@
+msgid ""
+msgstr ""
+"Language: it\n"
+
+msgid "Not found"
+msgstr "Non trovato"
+
+msgid "Something went wrong"
+msgstr "Qualcosa è andato storto"

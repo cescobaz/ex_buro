@@ -12,7 +12,6 @@ defmodule ExBuro.MixProject do
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
-      gettext: [write_reference_line_numbers: false],
       name: "ExBuro",
       description: "Errors, events and resources on top of durc.",
       package: package(),
@@ -31,7 +30,7 @@ defmodule ExBuro.MixProject do
     [
       {:durc, github: "cescobaz/durc", ref: "b5e4f35"},
       {:ecto, "~> 3.10"},
-      {:gettext, "~> 1.0"},
+      {:gettext, "~> 1.0", optional: true},
       {:phoenix_pubsub, "~> 2.1", optional: true},
       {:req, "~> 0.5", optional: true},
       {:ecto_sqlite3, "~> 0.26", only: :test},
@@ -43,7 +42,7 @@ defmodule ExBuro.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib priv .formatter.exs mix.exs README.md CHANGELOG.md LICENSE)
+      files: ~w(lib .formatter.exs mix.exs README.md CHANGELOG.md LICENSE)
     ]
   end
 

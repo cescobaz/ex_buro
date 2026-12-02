@@ -21,7 +21,7 @@ def deps do
 end
 ```
 
-`phoenix_pubsub` and `req` are optional: add the ones of the
+`gettext`, `phoenix_pubsub` and `req` are optional: add the ones of the
 modules you use.
 
 ## Usage
@@ -38,6 +38,22 @@ require MyApp.Errors
 error = MyApp.Errors.new(:not_found, %{message: "File %{id} not found", details: %{id: 7}})
 MyApp.Errors.translate(error)
 #=> "File 7 not found"
+```
+
+The library does not translate. The messages of its own errors are
+translated by the backend of the application, like the ones of
+`Ecto.Changeset`: add them to its `errors.pot`.
+
+```
+## From ExBuro
+msgid "Something went wrong"
+msgstr ""
+
+msgid "Not found"
+msgstr ""
+
+msgid "Invalid data"
+msgstr ""
 ```
 
 The events adapter:
