@@ -16,9 +16,9 @@ defmodule ExBuro.ResourceTest do
     %{item: file}
   end
 
-  test "it defines the CRUD, query and events modules" do
+  test "it defines the CRUD and query modules" do
     assert Files.Crud.__durc__().query == Files.Crud.Query
-    assert Files.Events.__durc_events__().crud == Files.Crud
+    assert Files.__resource__().events == ExBuro.Events.PubSub
     assert Files.__resource__().repo == Repo
   end
 
@@ -108,7 +108,7 @@ defmodule ExBuro.ResourceTest do
       {:ok, _new, _old} = Files.update(file, %{name: "b"}, auth: :system)
 
       assert_receive %Event{
-        resource: Files.Events,
+        resource: Files,
         action: :update,
         new: %File{name: "b"},
         old: %File{name: "a.txt"},
@@ -123,7 +123,7 @@ defmodule ExBuro.ResourceTest do
     test "can be replaced", %{item: file} do
       write = fn entity, attrs, opts, auth -> {:ok, {entity.id, attrs, opts, auth}} end
 
-      assert {:ok, {id, %{name: "c"}, [event: [actor: "u1"]], @editor}} =
+      assert {:ok, {id, %{name: "c"}, [], @editor}} =
                ExBuro.Resource.update(
                  Files.__resource__(),
                  file,

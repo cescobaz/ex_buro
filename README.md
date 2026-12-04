@@ -6,10 +6,10 @@ Errors, events and resources on top of [durc](https://github.com/cescobaz/durc).
   the location of the call, translated with Gettext, logged
 - `ExBuro.Crud` and `ExBuro.Api`: the results of a durc CRUD module and of a
   `Req` request, mapped to that error
-- `ExBuro.Events.PubSub` and `ExBuro.Events.Event`: a `Durc.Events.Adapter`
-  on `Phoenix.PubSub`, with one message for every change
+- `ExBuro.Events`, `ExBuro.Events.Event` and `ExBuro.Events.PubSub`: the
+  events of the resources, one message for every change, on `Phoenix.PubSub`
 - `ExBuro.Resource`: one `use` gives a resource its CRUD module, its events
-  module and the functions of its context, each checked by an auth module
+  and the functions of its context, each checked by an auth module
 
 ## Installation
 
@@ -56,14 +56,6 @@ msgid "Invalid data"
 msgstr ""
 ```
 
-The events adapter:
-
-```elixir
-defmodule MyApp.Events.Adapter do
-  use ExBuro.Events.PubSub, pubsub: MyApp.PubSub
-end
-```
-
 The auth module, an `ExBuro.Resource.Auth`. It decides what an `auth:` is:
 
 ```elixir
@@ -96,7 +88,7 @@ defmodule MyApp.Files do
   use ExBuro.Resource,
     repo: MyApp.Repo,
     auth: {MyApp.Auth, read: :file_read, create: :file_write, update: :file_write, delete: :file_write},
-    adapter: MyApp.Events.Adapter,
+    events: {ExBuro.Events.PubSub, pubsub: MyApp.PubSub},
     schema: MyApp.Files.File,
     name: "File",
     topic_keys: [:id, :organization_id],

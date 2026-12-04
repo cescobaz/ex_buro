@@ -14,10 +14,6 @@ defmodule ExBuro.Test.PlainErrors do
   use ExBuro.Errors
 end
 
-defmodule ExBuro.Test.Adapter do
-  use ExBuro.Events.PubSub, pubsub: ExBuro.Test.PubSub
-end
-
 # An auth is `:system` or `{:user, id, org_id, permissions}`.
 defmodule ExBuro.Test.Auth do
   @behaviour ExBuro.Resource.Auth
@@ -70,7 +66,7 @@ defmodule ExBuro.Test.Files do
     auth:
       {ExBuro.Test.Auth,
        read: :file_read, create: :file_write, update: :file_write, delete: :file_write},
-    adapter: ExBuro.Test.Adapter,
+    events: {ExBuro.Events.PubSub, pubsub: ExBuro.Test.PubSub},
     schema: ExBuro.Test.File,
     name: "File",
     topic_keys: [:id, :org_id],

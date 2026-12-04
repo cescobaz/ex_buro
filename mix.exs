@@ -28,7 +28,7 @@ defmodule ExBuro.MixProject do
 
   defp deps do
     [
-      {:durc, github: "cescobaz/durc", ref: "b5e4f35"},
+      {:durc, github: "cescobaz/durc", ref: "c77367e"},
       {:ecto, "~> 3.10"},
       {:gettext, "~> 1.0", optional: true},
       {:phoenix_pubsub, "~> 2.1", optional: true},

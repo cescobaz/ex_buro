@@ -2,7 +2,7 @@ defmodule ExBuro.Events.Event do
   @moduledoc """
   The message of a change of an entity.
 
-    * `resource` - the events module of the resource, e.g. `MyApp.Bots.Events`
+    * `resource` - the resource, e.g. `MyApp.Bots`
     * `action` - `:create`, `:update` or `:delete`
     * `old` - the entity before, `nil` for a create
     * `new` - the entity after, `nil` for a delete

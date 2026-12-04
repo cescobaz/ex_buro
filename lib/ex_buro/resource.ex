@@ -1,13 +1,13 @@
 defmodule ExBuro.Resource do
   @moduledoc """
-  One `use` gives a resource its CRUD module, its events module and the
-  functions of its context.
+  One `use` gives a resource its CRUD module, its events and the functions
+  of its context.
 
       defmodule MyApp.Rules do
         use ExBuro.Resource,
           repo: MyApp.Repo,
           auth: {MyApp.Auth, permissions: [read: :rule_read, write: :rule_write]},
-          adapter: MyApp.Events.Adapter,
+          events: {ExBuro.Events.PubSub, pubsub: MyApp.PubSub},
           schema: MyApp.Rules.Rule,
           name: "Rule",
           topic_keys: [:id, :bot_id],
@@ -15,12 +15,14 @@ defmodule ExBuro.Resource do
           order_by: [asc: :inserted_at, asc: :id]
       end
 
-  It defines `MyApp.Rules.Crud` (`Durc.Ecto`), `MyApp.Rules.Crud.Query` (the
-  allowed params) and `MyApp.Rules.Events` (`Durc.Events`), and in the
-  context `get_many/2`, `get/2`, `count/2`, `contains/3`, `create/2`,
-  `update/3`, `delete/2`, `subscribe/2`, `unsubscribe/2`, `authorize/3` and
-  `change/2` (the changeset of an entity, or of a new one for `nil`, for a
-  form). Every one can be overridden.
+  It defines `MyApp.Rules.Crud` (`Durc.Ecto`) and `MyApp.Rules.Crud.Query`
+  (the allowed params), and in the context `get_many/2`, `get/2`, `count/2`,
+  `contains/3`, `create/2`, `update/3`, `delete/2`, `subscribe/2`,
+  `unsubscribe/2`, `notify/3` (`ExBuro.Events.notify/4` of the resource),
+  `authorize/3` and `change/2` (the changeset of an entity, or of a new one
+  for `nil`, for a form). Every one can be overridden.
+
+  A write sends its `ExBuro.Events.Event` when it succeeds.
 
   ## Options
 
@@ -28,10 +30,13 @@ defmodule ExBuro.Resource do
     * `:auth` - the module that handles the `auth:` option of the functions,
       an `ExBuro.Resource.Auth`, or `{module, opts}`: `opts` is given as it
       is to its `authorize/4`. Required.
-    * `:adapter` - the `Durc.Events.Adapter` of the events module. Required.
+    * `:events` - the module that carries the events, an `ExBuro.Events`,
+      or `{module, opts}`: `opts` is given as it is to its functions.
+      Required.
     * `:schema` - the Ecto schema, with a `changeset/2`. Required.
     * `:name` - the name of the resource in the topics. Required.
-    * `:topic_keys` - as in `Durc.Events`. Defaults to `[:id]`.
+    * `:topic_keys` - the fields that build the topics, a list of
+      `t:ExBuro.Events.Topics.key/0`. Defaults to `[:id]`.
     * `:params` - the params of a query: `name: :required`,
       `name: :optional`, or `name: :either` (at least one of the `:either`
       params must be given). The type is the one of the schema field; for a
@@ -57,7 +62,7 @@ defmodule ExBuro.Resource do
 
   @options [
     :repo,
-    :adapter,
+    :events,
     :auth,
     :schema,
     :name,
@@ -83,7 +88,11 @@ defmodule ExBuro.Resource do
         do: ExBuro.Resource.read(@resource, :contains, [params, entity_or_id], opts)
 
       def subscribe(params, opts), do: ExBuro.Resource.subscribe(@resource, params, opts)
-      def unsubscribe(params, _opts \\ []), do: @resource.events.unsubscribe(params)
+      def unsubscribe(params, _opts \\ []), do: ExBuro.Events.unsubscribe(__MODULE__, params)
+
+      def notify(result, action, opts \\ []),
+        do: ExBuro.Events.notify(result, __MODULE__, action, opts)
+
       def create(attrs, opts), do: ExBuro.Resource.create(@resource, attrs, opts)
 
       def update(entity_or_id, attrs, opts),
@@ -103,6 +112,8 @@ defmodule ExBuro.Resource do
                      subscribe: 2,
                      unsubscribe: 1,
                      unsubscribe: 2,
+                     notify: 2,
+                     notify: 3,
                      create: 2,
                      update: 3,
                      delete: 2,
@@ -117,11 +128,8 @@ defmodule ExBuro.Resource do
     schema = Keyword.fetch!(opts, :schema)
     Code.ensure_compiled!(schema)
 
-    {auth, auth_opts} =
-      case Keyword.fetch!(opts, :auth) do
-        {auth, auth_opts} -> {auth, auth_opts}
-        auth -> {auth, []}
-      end
+    {auth, auth_opts} = module_and_opts(Keyword.fetch!(opts, :auth))
+    {events, events_opts} = module_and_opts(Keyword.fetch!(opts, :events))
 
     params =
       for {name, spec} <- Keyword.fetch!(opts, :params) do
@@ -139,13 +147,13 @@ defmodule ExBuro.Resource do
     %{
       module: module,
       repo: Keyword.fetch!(opts, :repo),
-      adapter: Keyword.fetch!(opts, :adapter),
+      events: events,
+      events_opts: events_opts,
       auth: auth,
       auth_opts: auth_opts,
       schema: schema,
       crud: Module.concat(module, Crud),
       query: Module.concat(module, Crud.Query),
-      events: Module.concat(module, Events),
       name: Keyword.fetch!(opts, :name),
       topic_keys: Keyword.get(opts, :topic_keys, [:id]),
       order_by: Keyword.get(opts, :order_by),
@@ -156,6 +164,9 @@ defmodule ExBuro.Resource do
       where: [file: Path.relative_to_cwd(env.file), line: env.line]
     }
   end
+
+  defp module_and_opts({module, opts}), do: {module, opts}
+  defp module_and_opts(module), do: {module, []}
 
   defp param_type(:binary_id), do: Ecto.UUID
 
@@ -190,19 +201,6 @@ defmodule ExBuro.Resource do
           query: unquote(config.query),
           order_by: unquote(config.order_by),
           filters: unquote(Macro.escape(config.filters))
-      end,
-      env
-    )
-
-    Module.create(
-      config.events,
-      quote do
-        @moduledoc false
-        use Durc.Events,
-          crud: unquote(config.crud),
-          name: unquote(config.name),
-          topic_keys: unquote(config.topic_keys),
-          adapter: unquote(config.adapter)
       end,
       env
     )
@@ -241,7 +239,7 @@ defmodule ExBuro.Resource do
     {auth, opts} = config.auth.pop!(opts)
 
     with :ok <- config.module.authorize(:read, params, auth) do
-      config.events
+      config.crud
       |> apply(function, args ++ [opts])
       |> ExBuro.Crud.do_map_result(location(config, function, length(args) + 1))
     end
@@ -252,56 +250,62 @@ defmodule ExBuro.Resource do
     {auth, _opts} = config.auth.pop!(opts)
 
     with :ok <- config.module.authorize(:read, params, auth) do
-      config.events.subscribe(params)
+      ExBuro.Events.subscribe(config.module, params)
     end
   end
 
   @doc """
-  The `create/2` of a context: checks `auth:`, then writes.
+  The `create/2` of a context: checks `auth:`, writes with the CRUD module,
+  then sends the event.
 
-  `write` replaces the write of the events module, for a context with rules
-  of its own. It takes the attrs, the options for the CRUD module (with the
-  actor under `:event`) and the auth, and returns what a CRUD module returns.
+  `write` replaces the write and its event, for a context with rules of its
+  own. It takes the attrs, the options for the CRUD module and the auth,
+  and returns what a CRUD module returns.
   """
   def create(config, attrs, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
-    opts = put_actor(config, opts, auth)
 
     with :ok <- config.module.authorize(:create, attrs, auth) do
-      if(write, do: write.(attrs, opts, auth), else: config.events.create(attrs, opts))
+      if(write,
+        do: write.(attrs, opts, auth),
+        else: attrs |> config.crud.create(opts) |> notify(config, :create, auth)
+      )
       |> map(config, :create, 2)
     end
   end
 
   @doc """
-  The `update/3` of a context: reads the entity, checks `auth:` on it, then
-  writes. `write` is as in `create/4`, with the entity as first argument.
+  The `update/3` of a context: reads the entity, checks `auth:` on it,
+  writes, then sends the event. `write` is as in `create/4`, with the
+  entity as first argument.
   """
   def update(config, entity_or_id, attrs, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
-    opts = put_actor(config, opts, auth)
 
     with {:ok, entity} <- fetch(config, entity_or_id, :update, 3),
          :ok <- config.module.authorize(:update, entity, auth) do
       if(write,
         do: write.(entity, attrs, opts, auth),
-        else: config.events.update(entity, attrs, opts)
+        else: entity |> config.crud.update(attrs, opts) |> notify(config, :update, auth)
       )
       |> map(config, :update, 3)
     end
   end
 
   @doc """
-  The `delete/2` of a context: reads the entity, checks `auth:` on it, then
-  deletes. `write` takes the entity, the options and the auth.
+  The `delete/2` of a context: reads the entity, checks `auth:` on it,
+  deletes, then sends the event. `write` takes the entity, the options and
+  the auth.
   """
   def delete(config, entity_or_id, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
-    opts = put_actor(config, opts, auth)
 
     with {:ok, entity} <- fetch(config, entity_or_id, :delete, 2),
          :ok <- config.module.authorize(:delete, entity, auth) do
-      if(write, do: write.(entity, opts, auth), else: config.events.delete(entity, opts))
+      if(write,
+        do: write.(entity, opts, auth),
+        else: entity |> config.crud.delete(opts) |> notify(config, :delete, auth)
+      )
       |> map(config, :delete, 2)
     end
   end
@@ -334,7 +338,8 @@ defmodule ExBuro.Resource do
     end
   end
 
-  defp put_actor(config, opts, auth), do: Keyword.put(opts, :event, config.auth.event(auth))
+  defp notify(result, config, action, auth),
+    do: config.module.notify(result, action, config.auth.event(auth))
 
   defp fetch(%{schema: schema}, %{__struct__: schema} = entity, _function, _arity),
     do: {:ok, entity}
