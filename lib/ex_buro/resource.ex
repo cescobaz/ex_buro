@@ -62,7 +62,8 @@ defmodule ExBuro.Resource do
     * a delete - the entity.
 
   The changeset is the one of `change/2`, or of the `:changeset` option as
-  in `Durc.Ecto`. It is the one written.
+  in `Durc.Ecto`. A create writes it; an update writes the attrs, on the
+  row the CRUD module reads again.
 
   The other options go to the CRUD module.
 
@@ -314,8 +315,11 @@ defmodule ExBuro.Resource do
 
   @doc """
   The `update/3` of a context: reads the entity, checks `auth:` on it and
-  on what it becomes, writes its changeset, then sends the event. `write`
-  is as in `create/4`, with the entity as first argument.
+  on what it becomes, writes the attrs, then sends the event. `write` is as
+  in `create/4`, with the entity as first argument.
+
+  The CRUD module reads the row again and builds the changeset on it: a
+  given entity can be stale.
   """
   def update(config, entity_or_id, attrs, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
@@ -326,7 +330,7 @@ defmodule ExBuro.Resource do
          :ok <- authorize_changes(config, :update, changeset, auth) do
       if(write,
         do: write.(entity, attrs, opts, auth),
-        else: entity |> config.crud.update(changeset, opts) |> notify(config, :update, auth)
+        else: entity |> config.crud.update(attrs, opts) |> notify(config, :update, auth)
       )
       |> map(config, :update, 3)
     end
