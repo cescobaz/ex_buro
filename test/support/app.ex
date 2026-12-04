@@ -37,7 +37,7 @@ defmodule ExBuro.Test.Auth do
 
   def authorize({:user, _id, org_id, permissions}, action, target, opts) do
     cond do
-      ExBuro.Resource.param(target, :org_id) != org_id -> {:error, Error.new(:not_found)}
+      target.org_id != org_id -> {:error, Error.new(:not_found)}
       opts[action] in permissions -> :ok
       true -> {:error, Error.new(:forbidden)}
     end

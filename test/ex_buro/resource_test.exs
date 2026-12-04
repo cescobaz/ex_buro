@@ -54,6 +54,25 @@ defmodule ExBuro.ResourceTest do
       end
     end
 
+    test "is checked on the validated params, a struct of the query module" do
+      assert {:ok, %Files.Crud.Query{org_id: @org, id: 7} = query} =
+               Files.Crud.Query.validate(%{"org_id" => "#{@org}", "id" => "7"})
+
+      assert {:ok, ^query} = Files.Crud.Query.validate(query)
+      assert :ok = Files.authorize(:read, query, @reader)
+      assert {:ok, [%File{}]} = Files.get_many(%{query | id: nil}, auth: @reader)
+
+      # the cast value is the one checked
+      assert {:ok, [%File{}]} = Files.get_many(%{"org_id" => "#{@org}"}, auth: @reader)
+
+      # invalid params are an error before the check
+      assert {:error, %Error{reason: :unprocessable_entity, location: {Files, :get_many, 2, _}}} =
+               Files.get_many(%{}, auth: @stranger)
+
+      assert {:error, %Error{reason: :unprocessable_entity}} = Files.subscribe(%{}, auth: @reader)
+      assert :ok = Files.unsubscribe(%{})
+    end
+
     test "validates the params" do
       assert {:error, %Error{reason: :unprocessable_entity, details: details}} =
                Files.get_many(%{}, auth: :system)
@@ -84,6 +103,36 @@ defmodule ExBuro.ResourceTest do
 
       assert {:ok, %File{}} = Files.delete(file, auth: @editor)
       refute Repo.reload(file)
+    end
+
+    test "is checked on the entity it gives, before the errors of the changeset", %{item: file} do
+      # a create: the stranger does not learn that the name is missing
+      assert {:error, %Error{reason: :not_found}} =
+               Files.create(%{name: "", org_id: @org}, auth: @stranger)
+
+      assert {:error, %Error{reason: :unprocessable_entity}} =
+               Files.create(%{name: "", org_id: @org}, auth: @editor)
+
+      assert {:error, %Error{reason: :not_found}} = Files.create(%{name: "b"}, auth: @editor)
+
+      # an update: the entity can't leave for a scope the user has not
+      assert {:error, %Error{reason: :not_found}} =
+               Files.update(file, %{org_id: 2}, auth: @editor)
+
+      assert {:error, %Error{reason: :not_found}} =
+               Files.update(file, %{org_id: @org}, auth: @stranger)
+
+      assert Repo.reload(file).org_id == @org
+
+      assert {:ok, %File{org_id: 2}, %File{org_id: @org}} =
+               Files.update(file, %{org_id: 2}, auth: :system)
+    end
+
+    test "writes the changeset of the :changeset option", %{item: file} do
+      rename = fn file, attrs -> Ecto.Changeset.cast(file, attrs, [:name]) end
+
+      assert {:ok, %File{name: "b", org_id: @org}, _old} =
+               Files.update(file, %{name: "b", org_id: 2}, auth: @editor, changeset: rename)
     end
 
     test "of an id that does not exist, or is not an id, is not found" do

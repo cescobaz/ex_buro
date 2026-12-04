@@ -21,12 +21,12 @@ defmodule ExBuro.Resource.Auth do
 
   @doc """
   Checks that `auth` may do `action` (`:read`, `:create`, `:update` or
-  `:delete`) on `target`: the params of a read, the attrs of a create, the
-  entity of an update or a delete. `opts` are the options given with the
+  `:delete`) on `target`, a struct: the query of a read (the validated
+  params), the entity of a write. `opts` are the options given with the
   module to `use ExBuro.Resource`.
 
   Returns `:ok` or `{:error, error}`.
   """
-  @callback authorize(auth, action :: atom, target :: map, opts :: keyword) ::
+  @callback authorize(auth, action :: atom, target :: struct, opts :: keyword) ::
               :ok | {:error, term}
 end

@@ -49,9 +49,20 @@ defmodule ExBuro.Resource do
   ## The `auth:` option
 
   Every context function takes it, and raises without it. The auth module
-  tells what it may be, checks it on the params (a read), the attrs (a create) or the
-  entity (an update, a delete), and gives the options of
-  the event of a write.
+  tells what it may be, checks it on a validated value, and gives the
+  options of the event of a write. The value is always a struct:
+
+    * a read, a subscription - the params, validated: a
+      `MyApp.Rules.Crud.Query`. Invalid params are an error before the check.
+    * a create - the entity to create: a new one with the changes of the
+      changeset, valid or not. The errors of the changeset come after the
+      check.
+    * an update - the entity, then the entity with the changes of the
+      changeset: both must pass.
+    * a delete - the entity.
+
+  The changeset is the one of `change/2`, or of the `:changeset` option as
+  in `Durc.Ecto`. It is the one written.
 
   The other options go to the CRUD module.
 
@@ -88,7 +99,7 @@ defmodule ExBuro.Resource do
         do: ExBuro.Resource.read(@resource, :contains, [params, entity_or_id], opts)
 
       def subscribe(params, opts), do: ExBuro.Resource.subscribe(@resource, params, opts)
-      def unsubscribe(params, _opts \\ []), do: ExBuro.Events.unsubscribe(__MODULE__, params)
+      def unsubscribe(params, _opts \\ []), do: ExBuro.Resource.unsubscribe(@resource, params)
 
       def notify(result, action, opts \\ []),
         do: ExBuro.Events.notify(result, __MODULE__, action, opts)
@@ -181,10 +192,14 @@ defmodule ExBuro.Resource do
       config.query,
       quote do
         @moduledoc false
+        defstruct unquote(Enum.uniq(Map.keys(config.types) ++ [:offset, :limit]))
+
+        def validate(%__MODULE__{} = query), do: {:ok, query}
+
         def validate(params),
           do:
             ExBuro.Resource.validate_params(
-              unquote(Macro.escape(Map.take(config, [:types, :required, :either]))),
+              unquote(Macro.escape(Map.take(config, [:query, :types, :required, :either]))),
               params
             )
       end,
@@ -208,26 +223,34 @@ defmodule ExBuro.Resource do
 
   @doc """
   Validates the params of a query of the resource of `config`: casts the
-  allowed ones and checks the required ones.
+  allowed ones and checks the required ones. A param with the value `:any`
+  is kept as it is.
 
-  Returns `{:ok, map}` or `{:error, %Ecto.Changeset{}}`.
+  Returns `{:ok, query}`, a struct of the query module, or
+  `{:error, %Ecto.Changeset{}}`.
   """
   def validate_params(config, params) do
     types = Map.merge(config.types, %{offset: :integer, limit: :integer})
+    params = Map.new(params)
+    any = for {key, :any} <- params, is_atom(key), is_map_key(types, key), do: key
 
-    {%{}, types}
-    |> Ecto.Changeset.cast(Map.new(params), Map.keys(types))
-    |> Ecto.Changeset.validate_required(config.required)
-    |> validate_either(config.either)
+    {struct(config.query), types}
+    |> Ecto.Changeset.cast(Map.drop(params, any), Map.keys(types))
+    |> Ecto.Changeset.validate_required(config.required -- any)
+    |> validate_either(config.either, any)
     |> Ecto.Changeset.validate_number(:offset, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_number(:limit, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.apply_action(:validate)
+    |> case do
+      {:ok, query} -> {:ok, struct(query, Map.new(any, &{&1, :any}))}
+      error -> error
+    end
   end
 
-  defp validate_either(changeset, []), do: changeset
+  defp validate_either(changeset, [], _any), do: changeset
 
-  defp validate_either(changeset, [first | _] = either) do
-    if Enum.any?(either, &Ecto.Changeset.get_change(changeset, &1)) do
+  defp validate_either(changeset, [first | _] = either, any) do
+    if Enum.any?(either, &(&1 in any or Ecto.Changeset.get_change(changeset, &1))) do
       changeset
     else
       Ecto.Changeset.add_error(changeset, first, "can't be blank")
@@ -235,13 +258,15 @@ defmodule ExBuro.Resource do
   end
 
   @doc false
-  def read(config, function, [params | _] = args, opts) do
+  def read(config, function, [params | rest] = args, opts) do
     {auth, opts} = config.auth.pop!(opts)
+    location = location(config, function, length(args) + 1)
 
-    with :ok <- config.module.authorize(:read, params, auth) do
+    with {:ok, query} <- validate(config, params, location),
+         :ok <- config.module.authorize(:read, query, auth) do
       config.crud
-      |> apply(function, args ++ [opts])
-      |> ExBuro.Crud.do_map_result(location(config, function, length(args) + 1))
+      |> apply(function, [query | rest] ++ [opts])
+      |> ExBuro.Crud.do_map_result(location)
     end
   end
 
@@ -249,14 +274,26 @@ defmodule ExBuro.Resource do
   def subscribe(config, params, opts) do
     {auth, _opts} = config.auth.pop!(opts)
 
-    with :ok <- config.module.authorize(:read, params, auth) do
-      ExBuro.Events.subscribe(config.module, params)
+    with {:ok, query} <- validate(config, params, location(config, :subscribe, 2)),
+         :ok <- config.module.authorize(:read, query, auth) do
+      ExBuro.Events.subscribe(config.module, query)
     end
   end
 
+  @doc false
+  def unsubscribe(config, params) do
+    case config.query.validate(params) do
+      {:ok, query} -> ExBuro.Events.unsubscribe(config.module, query)
+      {:error, _changeset} -> :ok
+    end
+  end
+
+  defp validate(config, params, location),
+    do: params |> config.query.validate() |> ExBuro.Crud.do_map_result(location)
+
   @doc """
-  The `create/2` of a context: checks `auth:`, writes with the CRUD module,
-  then sends the event.
+  The `create/2` of a context: checks `auth:` on the entity to create,
+  writes its changeset with the CRUD module, then sends the event.
 
   `write` replaces the write and its event, for a context with rules of its
   own. It takes the attrs, the options for the CRUD module and the auth,
@@ -264,29 +301,32 @@ defmodule ExBuro.Resource do
   """
   def create(config, attrs, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
+    changeset = changeset(config, nil, attrs, opts)
 
-    with :ok <- config.module.authorize(:create, attrs, auth) do
+    with :ok <- authorize_changes(config, :create, changeset, auth) do
       if(write,
         do: write.(attrs, opts, auth),
-        else: attrs |> config.crud.create(opts) |> notify(config, :create, auth)
+        else: changeset |> config.crud.create(opts) |> notify(config, :create, auth)
       )
       |> map(config, :create, 2)
     end
   end
 
   @doc """
-  The `update/3` of a context: reads the entity, checks `auth:` on it,
-  writes, then sends the event. `write` is as in `create/4`, with the
-  entity as first argument.
+  The `update/3` of a context: reads the entity, checks `auth:` on it and
+  on what it becomes, writes its changeset, then sends the event. `write`
+  is as in `create/4`, with the entity as first argument.
   """
   def update(config, entity_or_id, attrs, opts, write \\ nil) do
     {auth, opts} = config.auth.pop!(opts)
 
     with {:ok, entity} <- fetch(config, entity_or_id, :update, 3),
-         :ok <- config.module.authorize(:update, entity, auth) do
+         :ok <- config.module.authorize(:update, entity, auth),
+         changeset = changeset(config, entity, attrs, opts),
+         :ok <- authorize_changes(config, :update, changeset, auth) do
       if(write,
         do: write.(entity, attrs, opts, auth),
-        else: entity |> config.crud.update(attrs, opts) |> notify(config, :update, auth)
+        else: entity |> config.crud.update(changeset, opts) |> notify(config, :update, auth)
       )
       |> map(config, :update, 3)
     end
@@ -320,8 +360,8 @@ defmodule ExBuro.Resource do
   @doc """
   The default `authorize/3` of a context: the `authorize/4` of the auth
   module, with `action` (`:read`, `:create`, `:update` or `:delete`),
-  `target` (the params of a read, the attrs of a create, the entity of an
-  update or a delete) and the options of the auth module.
+  `target` (the query struct of a read, the entity of a write) and the
+  options of the auth module.
   """
   def authorize(config, action, target, auth) do
     config.auth.authorize(auth, action, target, config.auth_opts)
@@ -337,6 +377,22 @@ defmodule ExBuro.Resource do
       %{} -> Map.get(map, Atom.to_string(key))
     end
   end
+
+  # The changeset of the :changeset option, as in Durc.Ecto, or of change/2.
+  defp changeset(config, entity, attrs, opts) do
+    case Keyword.get(opts, :changeset) do
+      nil -> config.module.change(entity, attrs)
+      fun when is_function(fun, 2) -> fun.(entity || struct(config.schema), attrs)
+      name -> apply(config.schema, name, [entity || struct(config.schema), attrs])
+    end
+  end
+
+  # Checks the entity with the changes of the changeset, valid or not.
+  defp authorize_changes(_config, :update, %{changes: changes}, _auth) when changes == %{},
+    do: :ok
+
+  defp authorize_changes(config, action, changeset, auth),
+    do: config.module.authorize(action, Ecto.Changeset.apply_changes(changeset), auth)
 
   defp notify(result, config, action, auth),
     do: config.module.notify(result, action, config.auth.event(auth))

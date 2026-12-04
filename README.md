@@ -81,6 +81,11 @@ defmodule MyApp.Auth do
 end
 ```
 
+`target` is always a validated struct: the query of a read
+(`MyApp.Files.Crud.Query`, the cast params), or the entity of a write. A
+create is checked on the entity to create, an update on the entity before
+and after, so an entity can't move to a scope the user has not.
+
 A resource:
 
 ```elixir
